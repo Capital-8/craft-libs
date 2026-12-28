@@ -315,7 +315,7 @@ pub struct TitleRow<'a> {
     taken: Option<HeaderAction>,
     menu_rect: Option<Rect>,
     placed: Option<Placed>,
-    /// The access key the title underlines while Alt is held, and the character it sits on ([`TitleRow::access_key`]).
+    /// The access key the title underlines while Alt is held, and the character it sits on ([`TitleRow::title_access_key`]).
     access_key: Option<(char, Option<usize>)>,
 }
 
@@ -373,9 +373,10 @@ impl<'a> TitleRow<'a> {
 
     /// The title underlines the character that types `letter` while Alt is held, never on macOS, whose Option types
     /// characters: the character `at` of the title, counted in characters from 0, where it types the letter, else the
-    /// first that does. The row only shows the hint; the app takes the key.
+    /// first that does. The row only shows the hint; the app takes the key. It is not `Props::access_key`, which
+    /// reports the letter in the accessibility tree.
     #[must_use]
-    pub fn access_key(mut self, letter: char, at: Option<usize>) -> Self {
+    pub fn title_access_key(mut self, letter: char, at: Option<usize>) -> Self {
         self.access_key = Some((letter, at));
         self
     }

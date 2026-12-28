@@ -88,7 +88,7 @@ pub struct Section<'a> {
     nudged: Option<reorder::ItemMove>,
     /// The section's resolved key, which its header's disclosure carries under `SectionKeyOn::Disclosure`.
     key: Option<std::sync::Arc<str>>,
-    /// The access key the title underlines while Alt is held ([`Section::access_key`]).
+    /// The access key the title underlines while Alt is held ([`Section::title_access_key`]).
     access_key: Option<(char, Option<usize>)>,
 }
 
@@ -123,10 +123,11 @@ impl<'a> Section<'a> {
         .label(title)
     }
 
-    /// The title underlines the character that types `letter` while Alt is held ([`TitleRow::access_key`]). The section
-    /// only shows the hint; the app takes the key.
+    /// The title underlines the character that types `letter` while Alt is held ([`TitleRow::title_access_key`]). The
+    /// section only shows the hint; the app takes the key. It is not `Props::access_key`, which reports the letter in
+    /// the accessibility tree.
     #[must_use]
-    pub fn access_key(mut self, letter: char, at: Option<usize>) -> Self {
+    pub fn title_access_key(mut self, letter: char, at: Option<usize>) -> Self {
         self.access_key = Some((letter, at));
         self
     }
@@ -271,7 +272,7 @@ impl Container for Section<'_> {
     fn header(&mut self, ui: &mut Ui, cx: &mut BodyCx<'_>) {
         let row = TitleRow::new(cx.label()).heads_section().strength(self.strength).level(SECTION_LEVEL).actions(self.actions.iter().copied());
         let row = match self.access_key {
-            Some((letter, at)) => row.access_key(letter, at),
+            Some((letter, at)) => row.title_access_key(letter, at),
             None => row,
         };
         // Under `SectionKeyOn::Disclosure` a collapsible section's key names its disclosure, the part a click opens and

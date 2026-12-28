@@ -1828,7 +1828,7 @@ impl<'p> Pass<'p> {
         if line.param.option().options_under_caption() && !plain(&line.name).as_str().is_empty() {
             let mut section = Section::fixed(plain(&line.name)).strength(heading(ui, HeaderStrength::Caption)).id_salt(line.key);
             if let Some((letter, at)) = line.access {
-                section = section.access_key(letter, at);
+                section = section.title_access_key(letter, at);
             }
             section.show(ui, |ui, _| {
                 line.show_uncaptioned(ui, |ui| self.radio_group(ui, line, options, details, true));
@@ -1854,7 +1854,7 @@ impl<'p> Pass<'p> {
         }
         let mut section = Section::fixed(head_caption(ui, &line.name)).strength(heading(ui, HeaderStrength::Caption)).id_salt(line.key);
         if let Some((letter, at)) = line.access {
-            section = section.access_key(letter, at);
+            section = section.title_access_key(letter, at);
         }
         section.show(ui, |ui, _| {
             line.show_uncaptioned(ui, |ui| self.radio_group(ui, line, options, details, false));

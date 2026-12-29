@@ -5,7 +5,7 @@
 use craft_host::target::Os;
 use craft_ui::contract::Bind;
 use craft_ui::dialog::DialogHost;
-use craft_ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, ParamDialog, ParamKind, ParamLayout};
+use craft_ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, ParamDialog, ParamKind, ParamLayout, ParamTab, SharedRows};
 use craft_ui::testing::{Fixture, trial};
 use craft_ui::value_drag::SliderScale;
 use egui::{Key, Modifiers, Vec2};
@@ -459,4 +459,73 @@ fn a_press_passed_on_from_a_row_with_no_stop_survives_a_later_press() {
     assert_eq!(field(&host, "c"), Some(json!(true)), "Alt+B went on to C and ticked it");
     assert_eq!(field(&host, "d"), Some(json!(true)), "Alt+D ticked D");
     assert!(focused(&fixture, "D"), "the last press keeps the focus");
+}
+
+/// A tabbed dialog: `shared` is its own rows, `tab` the rows of its one tab.
+fn open_tabbed(shared: Vec<Param>, tab: ParamTab, place: SharedRows) -> (Rc<RefCell<DialogHost>>, Fixture) {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let shown = Rc::clone(&host);
+    let mut fixture = Fixture::new(move |ui| shown.borrow_mut().run(ui));
+    fixture.os(Os::Windows);
+    fixture.room(Vec2::new(900.0, 700.0));
+    host.borrow_mut().open(HostedParamDialog::new(fixture.ctx(), "keyed", DialogFields::new(), move |fields| {
+        ParamDialog::new("keyed", "Keyed", shared.clone()).tabs(vec![tab.clone()]).shared_rows(place).values(Bind::bound(fields))
+    }));
+    fixture.settle();
+    (host, fixture)
+}
+
+#[trial]
+fn rows_of_the_shared_group_and_the_shown_tab_take_a_letter_in_turn() {
+    for place in [SharedRows::Above, SharedRows::Below] {
+        let shared = vec![Param::new("name", "Name", ParamKind::text("Layer")).access_key('N')];
+        let tab = ParamTab::new("General", vec![Param::new("neutral", NEUTRAL, ParamKind::bool(false)).access_key('N')]);
+        let (_host, mut fixture) = open_tabbed(shared, tab, place);
+        alt(&mut fixture, Key::N, "n");
+        assert!(focused(&fixture, "Name") || focused(&fixture, NEUTRAL), "{place:?}: Alt+N reaches a row");
+        let from = if focused(&fixture, "Name") { "Name" } else { NEUTRAL };
+        alt(&mut fixture, Key::N, "n");
+        let to = if from == "Name" { NEUTRAL } else { "Name" };
+        assert!(focused(&fixture, to), "{place:?}: Alt+N goes on from {from} to {to}, a row of the other group");
+        alt(&mut fixture, Key::N, "n");
+        assert!(focused(&fixture, from), "{place:?}: and back to {from}");
+    }
+}
+
+#[trial]
+fn a_disabled_row_of_one_group_does_not_hold_the_letter_from_the_other() {
+    let shared = vec![Param::new("neutral", NEUTRAL, ParamKind::bool(false)).enabled_when("mode", "multiply").access_key('N')];
+    let modes = ParamKind::choice(vec![("normal".into(), "Normal".into()), ("multiply".into(), "Multiply".into())], None);
+    let tab = ParamTab::new(
+        "General",
+        vec![Param::new("mode", "Mode", modes).access_key('M'), Param::new("name", "Name", ParamKind::text("Layer")).access_key('N')],
+    );
+    let (host, mut fixture) = open_tabbed(shared, tab, SharedRows::Above);
+    alt(&mut fixture, Key::M, "m");
+    assert!(focused(&fixture, "Mode"), "Alt+M moves the focus off Name");
+    alt(&mut fixture, Key::N, "n");
+    assert!(focused(&fixture, "Name"), "Alt+N reaches the tab's Name while the shared box is disabled");
+    assert_eq!(field(&host, "neutral"), Some(json!(false)), "the disabled box stays unticked");
+}
+
+#[trial]
+fn a_check_box_of_the_shared_group_toggles_from_a_press_the_tab_takes() {
+    let shared = vec![Param::new("flag", "Flag", ParamKind::bool(false)).access_key('F')];
+    let tab = ParamTab::new("General", vec![Param::new("name", "Name", ParamKind::text("Layer")).access_key('N')]);
+    let (host, mut fixture) = open_tabbed(shared, tab, SharedRows::Above);
+    alt(&mut fixture, Key::F, "f");
+    assert_eq!(field(&host, "flag"), Some(json!(true)), "Alt+F ticks the shared box");
+    assert!(focused(&fixture, "Flag"), "and focuses it");
+    alt(&mut fixture, Key::N, "n");
+    assert!(focused(&fixture, "Name"), "Alt+N reaches the tab's row");
+    assert_eq!(field(&host, "flag"), Some(json!(true)), "and leaves the box as it was");
+}
+
+#[trial]
+fn a_read_only_tab_leaves_the_letter_to_the_shared_rows() {
+    let shared = vec![Param::new("name", "Name", ParamKind::text("Layer")).access_key('N')];
+    let tab = ParamTab::new("General", vec![Param::new("note", "Note", ParamKind::text("Fixed")).access_key('N')]).read_only(None);
+    let (_host, mut fixture) = open_tabbed(shared, tab, SharedRows::Above);
+    alt(&mut fixture, Key::N, "n");
+    assert!(focused(&fixture, "Name"), "Alt+N reaches the shared Name row, and no row of the read-only tab");
 }

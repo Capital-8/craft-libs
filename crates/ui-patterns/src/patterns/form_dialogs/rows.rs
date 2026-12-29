@@ -40,7 +40,7 @@ use craft_keymap::{Chord, Key, Mods};
 use craft_theme::Srgba;
 use craft_theme::variant::Tone;
 use egui::{Id, Response, Ui};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
@@ -188,6 +188,8 @@ pub struct ParamRows<'a> {
     heading: Option<Label>,
     automation_prefix: Option<Arc<str>>,
     radios: RadioLayout,
+    /// The row groups of one dialog that share their access keys ([`AccessLink`]).
+    access: Option<AccessLink<'a>>,
 }
 
 /// How a radio row of a document dialog (`LabelScheme::Inline`) arranges its caption and options. Rows with
@@ -222,7 +224,15 @@ impl<'a> ParamRows<'a> {
             heading: None,
             automation_prefix: None,
             radios: RadioLayout::Line,
+            access: None,
         }
+    }
+
+    /// Makes the rows one of the groups of a dialog whose access keys are shared: a press goes to the first eligible
+    /// row of any of the groups, in the order the groups are shown.
+    pub(super) fn access_link(mut self, link: AccessLink<'a>) -> Self {
+        self.access = Some(link);
+        self
     }
 
     /// Gives each row's control the automation key `<prefix>.<param key>`; a Choice row's options and a `browse` row's
@@ -324,6 +334,7 @@ impl<'a> ParamRows<'a> {
             heading,
             automation_prefix,
             radios,
+            access,
         } = self;
         let env = Env::of(ui);
         let words = env.words::<ParamWords>();
@@ -335,6 +346,7 @@ impl<'a> ParamRows<'a> {
         pass.refusals = field_refusals;
         pass.sliders = sliders;
         pass.radios = radios;
+        pass.link = access;
         pass.shaded = labels == Some(LabelScheme::Inline);
         pass.heading = heading.map(|heading| plain(&heading).as_str().to_owned());
         let mut changed = false;
@@ -371,7 +383,7 @@ impl<'a> ParamRows<'a> {
                     && scope.enabled
                     && !scope.read_only
                     && !os.is_mac()
-                    && params.iter().any(|param| param.access().is_some())
+                    && (params.iter().any(|param| param.access().is_some()) || access.is_some_and(|link| link.share.borrow().any))
                     && crate::runtime::overlay::drawing_top_modal(ui.ctx());
                 if !read_only {
                     pass.blend_keys(cx, params);
@@ -386,11 +398,17 @@ impl<'a> ParamRows<'a> {
                 // The capture holds the chord, so the focused field types nothing and the menu bar opens no menu.
                 if !ui.is_sizing_pass() {
                     if pass.access_keys {
-                        pass.access_keys(ui.ctx(), cx.id.with("access-keys"), &name);
+                        let owner = access.map_or_else(|| cx.id.with("access-keys"), |link| link.share.borrow().owner);
+                        pass.access_keys(ui.ctx(), owner, &name);
                     } else {
                         // A deferred focus lasts one pass, whether or not the pass takes keys: a request a read-only
                         // pass kept would move the focus later, with no press.
                         pass.memo.deferred.clear();
+                        if let Some(link) = access.filter(|link| link.dispatch) {
+                            let mut share = link.share.borrow_mut();
+                            share.deferred.clear();
+                            share.settled = true;
+                        }
                     }
                 }
                 if escaped {
@@ -476,6 +494,73 @@ struct Deferred {
     letter: char,
     /// The press still holds the focus: no later press of its frame moved it.
     focus: bool,
+    /// The press's place among the pass's deferred presses, in the order pressed.
+    seq: usize,
+}
+
+/// What the row groups of one dialog share in a pass, so that one press picks among the rows of all of them: the
+/// groups hand their keyed rows on in the order shown, and the last of them that takes input takes the presses.
+pub(super) struct AccessShare {
+    /// The owner of the dialog's captures, whichever group holds a letter.
+    owner: Id,
+    /// Some row of the dialog has an access key.
+    any: bool,
+    /// The deferred presses of the last pass ([`Memo::deferred`] for the dialog); a row of any group completes its own.
+    deferred: Vec<Deferred>,
+    /// What the groups before the one that takes the presses showed, by the group's place among the groups.
+    groups: BTreeMap<usize, GroupKeys>,
+    /// The group that takes the presses has settled the deferred presses of this pass.
+    settled: bool,
+    /// A press ticked or unticked a check box.
+    toggled: bool,
+}
+
+/// The access-key rows one group showed.
+struct GroupKeys {
+    /// The count of rows shown by this group and the ones before it.
+    end: usize,
+    /// The place of the row that holds the focus, if it is one of this group's.
+    focused: Option<usize>,
+    keyed: Vec<Keyed>,
+    /// The deferred presses whose rows showed with no stop ([`Pass::missed`]).
+    missed: Vec<(usize, Deferred)>,
+}
+
+impl AccessShare {
+    /// The share of a dialog's groups, over the deferred presses its last pass left in `relay`; `any` row has a key.
+    pub(super) fn new(owner: Id, any: bool, relay: &AccessRelay) -> Self {
+        AccessShare { owner, any, deferred: relay.deferred.clone(), groups: BTreeMap::new(), settled: false, toggled: false }
+    }
+
+    /// Ends the pass: the deferred presses go back to `relay`, where the next pass finds them. A pass in which no group
+    /// took the presses (every group read-only) leaves none, and a sizing pass leaves them as they were. Returns whether
+    /// a press ticked or unticked a check box.
+    pub(super) fn finish(self, relay: &mut AccessRelay, sizing: bool) -> bool {
+        relay.deferred = if self.settled || sizing { self.deferred } else { Vec::new() };
+        self.toggled
+    }
+}
+
+/// The deferred presses of a dialog's row groups, kept between passes.
+#[derive(Clone, Default)]
+pub(super) struct AccessRelay {
+    deferred: Vec<Deferred>,
+}
+
+/// A row group's place among the groups of a dialog that share their access keys.
+#[derive(Clone, Copy)]
+pub(super) struct AccessLink<'a> {
+    share: &'a RefCell<AccessShare>,
+    /// The group's place in the order the groups are shown.
+    index: usize,
+    /// The group takes the presses of all groups: the last one shown that takes input.
+    dispatch: bool,
+}
+
+impl<'a> AccessLink<'a> {
+    pub(super) fn new(share: &'a RefCell<AccessShare>, index: usize, dispatch: bool) -> Self {
+        AccessLink { share, index, dispatch }
+    }
 }
 
 /// One pass over the rows: the working values, what the rows ask of the host, and what the pass reads.
@@ -543,9 +628,11 @@ struct Pass<'p> {
     shown_rows: usize,
     /// The place among the shown rows of the one that holds focus.
     focused_row: Option<usize>,
-    /// The deferred presses whose rows showed enabled with no stop, each with its place in [`Memo::deferred`] and its
-    /// row's place among the shown rows: each goes on to the next row with the letter.
-    missed: Vec<(usize, usize, Deferred)>,
+    /// The deferred presses whose rows showed enabled with no stop, each with its row's place among the shown rows: each
+    /// goes on to the next row with the letter.
+    missed: Vec<(usize, Deferred)>,
+    /// The row groups of the dialog the rows are in, which share their access keys.
+    link: Option<AccessLink<'p>>,
     /// The shown rows with an access key, in the order shown: the enabled ones that a request can focus, and the
     /// disabled ones.
     keyed: Vec<Keyed>,
@@ -581,6 +668,14 @@ struct Keyed {
 /// (an accented one) gives a row no access key.
 fn access_key_of(letter: char) -> Option<Key> {
     letter.is_ascii_alphanumeric().then(|| Key::from_char(letter.to_ascii_uppercase())).flatten()
+}
+
+/// The chords of Alt with the letters of `keyed`, each with its letter (upper case), once.
+fn access_bindings(keyed: &[Keyed]) -> Vec<(Chord, char)> {
+    let mut letters: Vec<char> = keyed.iter().map(|row| row.letter).collect();
+    letters.sort_unstable();
+    letters.dedup();
+    letters.into_iter().filter_map(|letter| access_key_of(letter).map(|key| (Chord::new(Mods::ALT, key), letter))).collect()
 }
 
 /// A parameter as the pass shows it: its key, its label without the colon, and whether it takes input.
@@ -787,6 +882,7 @@ impl<'p> Pass<'p> {
             shown_rows: 0,
             focused_row: None,
             missed: Vec::new(),
+            link: None,
             keyed: Vec::new(),
             gates: Vec::new(),
             shows: Vec::new(),
@@ -817,6 +913,13 @@ impl<'p> Pass<'p> {
         self.sampling = false;
         self.shown_rows = 0;
         self.focused_row = None;
+        // The rows of a group count on from the rows of the groups before it, and the deferred presses are the
+        // dialog's, whichever group holds the row they name.
+        if let Some(link) = self.link {
+            let share = link.share.borrow();
+            self.shown_rows = share.groups.range(..link.index).next_back().map_or(0, |(_, group)| group.end);
+            self.memo.deferred = share.deferred.clone();
+        }
         self.missed.clear();
         self.keyed.clear();
         self.gates.clear();
@@ -1121,7 +1224,7 @@ impl<'p> Pass<'p> {
             // press's letter takes none of them.
             let letter_here = keyed.map(|(letter, _)| letter.to_ascii_uppercase());
             if !ui.is_sizing_pass() && line.enabled {
-                for (order, deferred) in self.memo.deferred.iter().enumerate() {
+                for deferred in &self.memo.deferred {
                     if deferred.key != param.key || letter_here != Some(deferred.letter) {
                         continue;
                     }
@@ -1131,7 +1234,7 @@ impl<'p> Pass<'p> {
                                 crate::runtime::focus::request(&ctx, first);
                             }
                         }
-                        None => self.missed.push((order, at, deferred.clone())),
+                        None => self.missed.push((at, deferred.clone())),
                     }
                 }
                 self.memo.deferred.retain(|deferred| deferred.key != param.key);
@@ -1179,14 +1282,33 @@ impl<'p> Pass<'p> {
 
     /// Takes this pass's presses of Alt with the rows' access keys, captured for `owner`: each moves the focus to the
     /// first enabled row with the letter after the focused row, else to the first with it, and toggles a Bool row's
-    /// value.
+    /// value. Rows in a dialog with more than one group of rows take their presses together: a group that does not take
+    /// them hands its rows to the one that does (`link`), which is the last shown that takes input.
     fn access_keys(&mut self, ctx: &egui::Context, owner: Id, name: &Arc<str>) {
+        if let Some(link) = self.link {
+            // The rows of the groups before this one stay for the group that takes the presses; this group's earlier
+            // run of the pass and the groups after it, if any, are stale.
+            let mut share = link.share.borrow_mut();
+            drop(share.groups.split_off(&link.index));
+            if !link.dispatch {
+                for (chord, _) in access_bindings(&self.keyed) {
+                    crate::runtime::keys::capture(ctx, owner, chord);
+                }
+                let (keyed, missed) = (std::mem::take(&mut self.keyed), std::mem::take(&mut self.missed));
+                share.groups.insert(link.index, GroupKeys { end: self.shown_rows, focused: self.focused_row, keyed, missed });
+                return;
+            }
+            // Every row of the dialog is a candidate, in the order shown, and the focused one is the dialog's.
+            let mut focused = None;
+            for group in std::mem::take(&mut share.groups).into_values() {
+                focused = focused.or(group.focused);
+                self.keyed.extend(group.keyed);
+                self.missed.extend(group.missed);
+            }
+            self.focused_row = focused.or(self.focused_row);
+        }
         self.keyed.sort_unstable_by_key(|row| row.at);
-        let mut letters: Vec<char> = self.keyed.iter().map(|row| row.letter).collect();
-        letters.sort_unstable();
-        letters.dedup();
-        let bindings: Vec<_> =
-            letters.into_iter().filter_map(|letter| access_key_of(letter).map(|key| (Chord::new(Mods::ALT, key), letter))).collect();
+        let bindings = access_bindings(&self.keyed);
         let chords: Vec<_> = bindings.iter().map(|(chord, _)| *chord).collect();
         for &chord in &chords {
             crate::runtime::keys::capture(ctx, owner, chord);
@@ -1196,8 +1318,8 @@ impl<'p> Pass<'p> {
         // focus from moves none.
         self.memo.deferred.clear();
         let mut missed = std::mem::take(&mut self.missed);
-        missed.sort_unstable_by_key(|(order, _, _)| *order);
-        for (_, at, deferred) in missed {
+        missed.sort_unstable_by_key(|(_, deferred)| deferred.seq);
+        for (at, deferred) in missed {
             let focused = self.focused_row;
             self.focused_row = Some(at);
             self.press(ctx, deferred.letter, name, deferred.focus);
@@ -1208,6 +1330,11 @@ impl<'p> Pass<'p> {
         while let Some(chord) = crate::runtime::keys::take_first_claimed(ctx, owner, &chords) {
             let Some(letter) = bindings.iter().find_map(|(key, letter)| (*key == chord).then_some(*letter)) else { continue };
             self.press(ctx, letter, name, true);
+        }
+        if let Some(link) = self.link {
+            let mut share = link.share.borrow_mut();
+            share.deferred = self.memo.deferred.clone();
+            share.settled = true;
         }
     }
 
@@ -1235,6 +1362,9 @@ impl<'p> Pass<'p> {
             let on = !self.work.is_mixed(key) && self.work.bool(key).unwrap_or(default);
             self.work.set(key, FieldValue::Bool(!on));
             row.param.changed(before.get(key), &mut self.work);
+            if let Some(link) = self.link {
+                link.share.borrow_mut().toggled = true;
+            }
             self.events.push(EditEvent::set(Mixed::Same(before), self.work.clone(), name.clone(), None));
         }
         // A radio row's stop is the option selected as the pass showed it; once an earlier press moved the selection,
@@ -1255,7 +1385,10 @@ impl<'p> Pass<'p> {
             }
             // The row was disabled as the pass showed it, so its control has no stop yet, or its selection moved: the
             // next pass completes the press.
-            None => self.memo.deferred.push(Deferred { key, letter, focus }),
+            None => {
+                let seq = self.memo.deferred.len();
+                self.memo.deferred.push(Deferred { key, letter, focus, seq });
+            }
         }
         // Another press in the pass goes on from the row this one reached.
         if focus {

@@ -1592,7 +1592,9 @@ impl Param {
     /// layouts), except a caption hidden with [`hide_caption`](Param::hide_caption) or a radio row with no name:
     /// those show no underline, and the key still works. A stacked slider row underlines its own caption. Rows that share a letter
     /// take the press in turn: it reaches the first row with the letter after the focused row, else the first with
-    /// it. A hidden, disabled, read-only or locked row (under an unticked section head), a row of a read-only form or
+    /// it. In a tabbed dialog the shared rows and the shown tab's rows take the turns together, in the order shown; the
+    /// rows of separate [`ParamRows`](super::ParamRows) groups an app shows itself do not, so it keeps their letters
+    /// apart. A hidden, disabled, read-only or locked row (under an unticked section head), a row of a read-only form or
     /// of a form outside the top modal dialog, and a row with no control to focus take none, and show and report no
     /// key. On macOS, where Option types characters, the row has none.
     #[must_use]

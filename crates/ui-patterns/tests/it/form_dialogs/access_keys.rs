@@ -145,6 +145,24 @@ fn labels_underline_their_letters_only_while_alt_is_held() {
     assert!(underlined(&fixture.frame_shapes()).is_empty(), "releasing Alt drops the underlines");
 }
 
+/// In a dialog with stacked sliders, a range row's caption underlines its letter while Alt is held, on the character
+/// the row names.
+#[trial]
+fn a_stacked_range_rows_caption_underlines_its_letter() {
+    let range = |key: &'static str, label: &'static str| Param::new(key, label, ParamKind::range(0.0, 100.0, 10.0, SliderScale::Linear));
+    let params = vec![range("radius", "Radius").access_key('R'), range("level", "Glow Level").access_key_at('L', 5)];
+    let mut fixture = Fixture::new(move |ui| {
+        ParamDialog::new("stacked", "Stacked", params.clone()).layout(ParamLayout::Stacked).show(ui);
+    });
+    fixture.os(Os::Windows);
+    fixture.room(Vec2::new(900.0, 700.0)).settle();
+    assert!(underlined(&fixture.frame_shapes()).is_empty(), "no underline without Alt");
+    fixture.hold(Modifiers::ALT);
+    let shown = underlined(&fixture.frame_shapes());
+    assert!(shown.contains(&("R".to_owned(), "Radius".to_owned())), "the Radius caption underlines its R: {shown:?}");
+    assert!(shown.contains(&("L".to_owned(), "Glow Level".to_owned())), "the level's caption underlines the L, not the l of Glow: {shown:?}");
+}
+
 #[trial]
 fn access_keys_do_not_edit_inherited_read_only_or_macos_forms() {
     for (os, read_only) in [(Os::Windows, true), (Os::Mac, false)] {

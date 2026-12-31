@@ -51,6 +51,7 @@ pub(crate) mod marquee_shift_shorter_side;
 pub(crate) mod momentary_zoom;
 pub(crate) mod perspective_warp;
 pub(crate) mod photo_filter_density_input;
+pub(crate) mod photo_filter_dialog_labels;
 pub(crate) mod pin_warp;
 pub(crate) mod posterize_field_input;
 pub(crate) mod raw_develop;

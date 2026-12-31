@@ -242,6 +242,8 @@ impl std::ops::Deref for PhotoFilterOutput {
 ///   one is a `Set` of its colour.
 /// - The swatch asks for a colour through [`PhotoFilterOutput::pick_color`].
 /// - Density 0..100 % in the dialog, default 25 on a reset; Preserve Luminosity a `Set`.
+/// - In a dialog the checkbox reads "Preserve luminosity", as the reference application's Photo Filter dialog writes
+///   it; the Properties panel keeps "Preserve Luminosity".
 /// - In the Properties panel ([`AdjustContext::properties`]) Density runs 1..100 % and its field takes whole numbers:
 ///   a value typed outside the range or with a fraction is held to it, rounded, and reported in
 ///   [`PhotoFilterOutput::out_of_range`]; typed text keeps its leading number ("3abc" is 3), a leading `+` is the
@@ -271,6 +273,7 @@ impl<'a> PhotoFilterEditor<'a> {
         let PhotoFilterEditor { label, mut value, context } = self;
         let words = words(ui);
         let mut out = None;
+        let preserve_label = if context.is_dialog() { &words.photo_filter_preserve_luminosity } else { &words.preserve_luminosity };
         let shown = editor_group(ui, label, context, |ui, cx| {
             let stored = read(&mut value, cx).unwrap_or_default();
             // The editor works from the Density its row shows: inside the row's range, and for a layer a whole number.
@@ -318,7 +321,7 @@ impl<'a> PhotoFilterEditor<'a> {
             }
             run.slider_row(ui, cx, &density, now.density, |now, density| PhotoFilter { density, ..*now });
             let out_of_range = run.take_out_of_range().filter(|_| !context.is_dialog());
-            let preserve = Checkbox::new(Bind::given(now.preserve_luminosity)).label(words.preserve_luminosity.clone()).show(ui);
+            let preserve = Checkbox::new(Bind::given(now.preserve_luminosity)).label(preserve_label.clone()).show(ui);
             run.push(cx, preserve, |now, on| PhotoFilter { preserve_luminosity: *on, ..*now });
             let memory = cx.memory::<FilterMemory>();
             memory.began = run.began();
